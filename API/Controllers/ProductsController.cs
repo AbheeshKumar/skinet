@@ -1,71 +1,91 @@
 ﻿using Core.Entities;
-using Infrastructure.Data;
+using Core.Interfaces;
+using Core.Specifications;
 using Microsoft.AspNetCore.Mvc;
-using Microsoft.EntityFrameworkCore;
 
 namespace API.Controllers;
 
 [ApiController]
 [Route("api/[controller]")]
-public class ProductsController(StoreContext context) : ControllerBase
+public class ProductsController(IGenericRepo<Product> repo) : ControllerBase
 {
-    private readonly StoreContext context = context;
     
     [HttpGet]
-    public async Task<ActionResult<IEnumerable<Product>>> GetProducts()
+    public async Task<ActionResult<IReadOnlyList<Product>>> GetProducts([FromQuery] string? brand, 
+        [FromQuery] string? type, [FromQuery] string? sort)
     {
-        return await context.Product.ToListAsync();
+        var spec = new ProductSpecification(brand, type, sort);
+
+        var products = await repo.ListAllAsync(spec);
+        return Ok(products);
+    }
+
+    [HttpGet("types")]
+    public async Task<ActionResult<IReadOnlyList<string>>> GetTypes()
+    {
+        var spec = new TypeListSpecifications();
+
+        return Ok(await repo.ListAllAsync(spec));
+    }
+    [HttpGet("brands")]
+    public async Task<ActionResult<IReadOnlyList<string>>> GetBrands()
+    {
+        var spec = new BrandListSpecifications();
+
+        return Ok(await repo.ListAllAsync(spec));
     }
 
     [HttpGet("{id:int}")]
-    public async Task<ActionResult<Product>> GetProduct(int id)
+    public async Task<ActionResult<Product>> GetProduct([FromRoute] int id)
     {
-        var product = await context.Product.FindAsync(id);
+        Product? product = await repo.GetByIdAsync(id);
         if (product == null) return NotFound();
 
         return product;
     }
 
     [HttpPost]
-    public async Task<ActionResult<Product>> AddNewProduct(Product product)
+    public async Task<ActionResult<Product>> CreateProduct([FromBody] Product product)
     {
-        await context.Product.AddAsync(product);
-        await context.SaveChangesAsync();
+        repo.Add(product);
 
-        return NoContent();
+        if (await repo.SaveAllAsync())
+        {
+            //Provides Location Header
+            return CreatedAtAction("GetProduct", new {id = product.Id}, product);
+        }
+        return BadRequest("Unable to create");
     }
 
     [HttpPut("{id:int}")]
-    public async Task<ActionResult<Product>> UpdateProduct(int id, Product product)
+    public async Task<ActionResult<Product>> UpdateProduct([FromRoute]int id, [FromBody] Product product)
     {
-        var rows = await context.Product
-            .Where(p => p.Id == id)
-            .ExecuteUpdateAsync(setters => setters
-                .SetProperty(p=> p.Name, product.Name)
-                .SetProperty(p=>p.Description, product.Description)
-                .SetProperty(p=>p.Price, product.Price)
-                .SetProperty(p=>p.Brand, product.Brand)
-                .SetProperty(p=>p.PictureUrl, product.PictureUrl)
-                .SetProperty(p=>p.Type, product.Type)
-                .SetProperty(p=>p.QuantityInStock, product.QuantityInStock)
-                );
+        if (id != product.Id) {
+            return BadRequest("Id mismatch");
+        }
 
-        return NoContent();
+        repo.Update(product);
+
+        if (await repo.SaveAllAsync())
+        {
+            return NoContent();
+        }
+        return BadRequest("Can't Update Product");
+        
     }
 
     [HttpDelete("{id:int}")]
-    public async Task<ActionResult<Product>> DeleteProduct(int id)
+    public async Task<ActionResult<Product>> DeleteProduct([FromRoute] int id)
     {
-        var product = await context.Product.FindAsync(id);
+        var product = await repo.GetByIdAsync(id);
         if (product == null) return NotFound();
 
-        context.Product.Remove(product);
+        repo.Remove(product);
 
-        await context.SaveChangesAsync();
-        return NoContent();
-    }
-    public async Task<bool> ProductExists(int id)
-    {
-        return await context.Product.AnyAsync(p => p.Id == id);
+        if (await repo.SaveAllAsync()){
+            return NoContent();
+        }
+
+        return BadRequest();
     }
 }
